@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in: Shorty</title>
+  <link rel="preload" href="/static/fonts/baloo-2-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <svg class="brand-tag" viewBox="0 0 40 24" aria-hidden="true">
+        <path d="M10 1h27a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H10L1 12z" fill="#FFC93C" stroke="#1F2A44" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="11" cy="12" r="2.5" fill="#DCEBFF" stroke="#1F2A44" stroke-width="2"/>
+      </svg>
+      <span>Shorty</span>
+    </a>
+    <nav id="nav" aria-label="Account" hidden></nav>
+  </header>
+
+  <main class="auth">
+    <h1>Welcome back.</h1>
+    <p class="lede">Sign in to see all your links and how often they've been opened.</p>
+
+    <div id="google-block" class="google-block" hidden>
+      <a class="google-btn" id="google-btn" href="/api/auth/google/start">Continue with Google</a>
+      <p class="or"><span>or use your email</span></p>
+    </div>
+
+    <form class="sheet auth-form" data-endpoint="/api/auth/signin" novalidate>
+      <label for="email">Email</label>
+      <input class="text-input" id="email" name="email" type="email" autocomplete="email" required>
+
+      <label for="password">Password</label>
+      <input class="text-input" id="password" name="password" type="password" autocomplete="current-password" required>
+
+      <button type="submit" class="primary">Sign in</button>
+      <p class="error" role="alert" hidden></p>
+    </form>
+
+    <p class="switch">New here? <a href="/signup">Make an account</a></p>
+  </main>
+
+  <script src="/static/nav.js"></script>
+  <script src="/static/auth.js"></script>
+</body>
+</html>

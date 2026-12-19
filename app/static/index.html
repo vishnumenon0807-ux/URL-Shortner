@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shorty: make long links short</title>
+  <link rel="preload" href="/static/fonts/baloo-2-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <svg class="brand-tag" viewBox="0 0 40 24" aria-hidden="true">
+        <path d="M10 1h27a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H10L1 12z" fill="#FFC93C" stroke="#1F2A44" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="11" cy="12" r="2.5" fill="#DCEBFF" stroke="#1F2A44" stroke-width="2"/>
+      </svg>
+      <span>Shorty</span>
+    </a>
+    <nav id="nav" aria-label="Account" hidden></nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>Long link? Let's make it short.</h1>
+      <p class="lede">Paste any link and you'll get a short one that's easy to share. It still opens the same page.</p>
+
+      <form id="shorten-form" autocomplete="off" novalidate>
+        <label for="url" class="visually-hidden">Long link</label>
+        <div class="field-row">
+          <input id="url" name="url" type="text" inputmode="url"
+                 placeholder="Paste a long link here" required>
+          <button type="submit" id="submit-btn">Shorten</button>
+        </div>
+
+        <details id="custom">
+          <summary>Pick your own ending</summary>
+          <label for="custom-code" class="hint">Letters, numbers, - and _ only. At least 3 characters.</label>
+          <div class="prefix-input">
+            <span id="host-prefix"></span>
+            <input id="custom-code" name="custom_code" type="text" placeholder="my-link" maxlength="32">
+          </div>
+        </details>
+
+        <p id="error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="result" class="result" hidden aria-live="polite">
+      <div class="tag-wrap">
+        <div class="tag" id="tag">
+          <p class="tag-label">Here's your short link</p>
+          <a id="short-link" href="#" target="_blank" rel="noopener"></a>
+          <div class="tag-actions">
+            <button type="button" id="copy-btn" class="ink">Copy link</button>
+            <span id="result-long" class="goes-to"></span>
+          </div>
+        </div>
+        <svg class="string" viewBox="0 0 80 70" aria-hidden="true">
+          <path d="M71 70 C 62 38, 34 52, 4 6" fill="none" stroke="#1F2A44" stroke-width="2.5" stroke-linecap="round"/>
+        </svg>
+      </div>
+    </section>
+
+    <section class="sheet">
+      <div class="sheet-header">
+        <h2>Your links</h2>
+        <button type="button" id="refresh-btn" class="quiet">Update clicks</button>
+      </div>
+      <p id="empty" class="empty">No links yet. Shorten one above and it'll show up here, with a count of how many times it's been opened.</p>
+      <ul id="links"></ul>
+      <p id="sheet-footer" class="sheet-footer" hidden></p>
+    </section>
+  </main>
+
+  <script src="/static/nav.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

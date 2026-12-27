@@ -1,0 +1,18 @@
+# Dependabot opens a pull request when something we depend on has a new
+# version. Each PR runs through the full CI/CD pipeline before you merge it.
+version: 2
+updates:
+  - package-ecosystem: github-actions   # actions/checkout etc. in .github/workflows
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: pip              # requirements.txt
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker           # base images in Dockerfile.backend / Dockerfile.frontend
+    directory: /
+    schedule:
+      interval: weekly

@@ -1,0 +1,105 @@
+# FastAPI backend: 2 copies for redundancy. Sign-in sessions are stored in
+# Postgres, not in the pods, so any pod can answer any request.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: shorty
+  labels:
+    app: shorty
+    component: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: shorty
+      component: backend
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0  # never drop below 2 working pods during an update
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: shorty
+        component: backend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001   # the "shorty" user created in Dockerfile.backend
+      containers:
+        - name: backend
+          image: shorty-backend:1.0
+          # Use the image you built locally; don't try to download it.
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: shorty-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: shorty-db, key: DATABASE_URL }
+            # Google sign-in is optional: these stay unset (and the button
+            # hidden) until you create the shorty-google Secret.
+            - name: GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef: { name: shorty-google, key: GOOGLE_CLIENT_ID, optional: true }
+            - name: GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: { name: shorty-google, key: GOOGLE_CLIENT_SECRET, optional: true }
+          # Ready = Kubernetes starts sending it traffic.
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          # Alive = if this fails 3 times in a row, Kubernetes restarts the pod.
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+          # Gives the app up to 60s to start (it waits for Postgres on first boot)
+          # before the liveness probe can restart it.
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 3
+            failureThreshold: 20
+          resources:
+            # requests: what the scheduler reserves. The autoscaler (hpa.yaml)
+            # measures CPU as a percentage of this request.
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            # readOnlyRootFilesystem is on, so give Python a writable /tmp.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# Stable address "backend:8000" for nginx (nginx.conf uses this name).
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: shorty
+  labels:
+    app: shorty
+    component: backend
+spec:
+  selector:
+    app: shorty
+    component: backend
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

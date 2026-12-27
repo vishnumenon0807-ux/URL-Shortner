@@ -1,4 +1,6 @@
+import logging
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -7,7 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from . import auth, google
@@ -22,7 +24,29 @@ STATIC_DIR = Path(__file__).parent / "static"
 NO_CACHE = {"Cache-Control": "no-cache"}
 MAX_CODE_ATTEMPTS = 5
 
-Base.metadata.create_all(bind=engine)
+log = logging.getLogger("uvicorn.error")
+
+
+def init_db(attempts: int = 15, wait_seconds: float = 2.0) -> None:
+    """Create any missing tables, retrying for a while.
+
+    In Kubernetes the backend can start before Postgres is ready, and two
+    backend pods can try to create the same tables at the same moment (one
+    of them then gets a duplicate-table error). Waiting and trying again
+    handles both: the second try finds the tables already there.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            Base.metadata.create_all(bind=engine)
+            return
+        except DBAPIError as exc:
+            if attempt == attempts:
+                raise
+            log.warning("Could not set up tables yet (try %d of %d): %s. Retrying.", attempt, attempts, exc.__class__.__name__)
+            time.sleep(wait_seconds)
+
+
+init_db()
 
 app = FastAPI(title="Shorty")
 app.include_router(auth.router)

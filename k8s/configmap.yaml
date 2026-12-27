@@ -1,0 +1,11 @@
+# Settings that aren't secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shorty-config
+  namespace: shorty
+data:
+  # Plain http while you use port-forward on localhost. Set to "1" behind https.
+  COOKIE_SECURE: "0"
+  # Optional: set if you get a real domain, e.g. https://sho.rt
+  # BASE_URL: ""

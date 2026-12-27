@@ -11,6 +11,9 @@ services:
     # in X-Forwarded-Proto. Without this, short links would come out as http://.
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
     healthCheckPath: /health
+    # Deploy main only after every GitHub Actions check on that commit passes
+    # (.github/workflows/ci-cd.yml). A failing pipeline means no deploy.
+    autoDeployTrigger: checksPass
     envVars:
       # sync: false means Render asks you to paste the value when you create the service.
       - key: DATABASE_URL

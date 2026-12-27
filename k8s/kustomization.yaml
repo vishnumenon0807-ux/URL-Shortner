@@ -1,0 +1,21 @@
+# Apply everything with one command:  kubectl apply -k k8s/
+# kubectl has kustomize built in, so nothing extra to install.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - secret.yaml
+  - configmap.yaml
+  - postgres.yaml
+  - backend.yaml
+  - frontend.yaml
+  - hpa.yaml
+
+# Image tags in one place. The CI/CD pipeline will later change these with
+#   kustomize edit set image shorty-backend=ghcr.io/<you>/shorty-backend:<commit>
+images:
+  - name: shorty-backend
+    newTag: "1.0"
+  - name: shorty-frontend
+    newTag: "1.0"

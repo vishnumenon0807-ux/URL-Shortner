@@ -1,5 +1,7 @@
 # URL Shortener
 
+![CI/CD](https://github.com/<your-username>/shorty/actions/workflows/ci-cd.yml/badge.svg)
+
 Shorty is a small URL shortener: paste a long link, get a short one, and see how many times it's been clicked. You can use it without an account, or sign up to keep all your links on a profile page. FastAPI backend, plain HTML/CSS/JS frontend, SQLite database.
 
 ## Run it (Windows)
@@ -17,6 +19,185 @@ Open http://localhost:8000 in your browser.
 If you ran an older version, delete `shortener.db` first. The tables changed, and the app only creates tables that don't exist yet (it doesn't alter old ones).
 
 On macOS or Linux, activate the venv with `source .venv/bin/activate` instead.
+
+## Run it with Docker
+
+Three containers, started together by Docker Compose:
+
+- `frontend`: nginx. Serves the pages, CSS, JS and font, and passes API calls and short links to the backend. This is the only one open to your machine, on port 8000.
+- `backend`: the FastAPI app, run by uvicorn as a non-root user. Only nginx can reach it.
+- `db`: Postgres 16. Data is kept in a Docker volume called `pgdata`, so it survives restarts and rebuilds.
+
+```powershell
+docker compose up --build
+```
+
+Open http://localhost:8000. Stop with Ctrl+C, or run `docker compose down`. `docker compose down -v` also deletes the database volume.
+
+To turn on Google sign-in, put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env`. Compose reads it if it exists (this needs Docker Compose 2.24 or newer, which current Docker Desktop has). The redirect URI stays `http://localhost:8000/api/auth/google/callback`.
+
+Useful commands:
+
+```powershell
+docker compose ps                 # status and health of each container
+docker compose logs -f backend    # follow the backend's logs
+docker compose exec db psql -U shorty   # open a Postgres shell
+```
+
+The files:
+
+- `Dockerfile.backend`: `python:3.12-slim`. Installs `requirements.txt` in its own layer first, so code changes don't reinstall every package.
+- `Dockerfile.frontend`: `nginx:1.27-alpine` with `nginx.conf` and the files from `app/static`.
+- `nginx.conf`: which paths nginx serves itself and which it passes to the backend. It also forwards the visitor's host and scheme, so short links use the right address.
+- `docker-compose.yml`: the three services, the Postgres health check (the backend waits for it), and the volume.
+- `.dockerignore`: keeps `.env`, `.git`, the virtualenv and local databases out of the images.
+
+## Run it on Kubernetes
+
+The `k8s/` folder runs the same three parts as Docker Compose, now on a local Kubernetes cluster: Postgres, 2 backend pods and 2 nginx frontend pods.
+
+| File | What it makes |
+|---|---|
+| `namespace.yaml` | The `shorty` namespace everything lives in |
+| `secret.yaml` | Database user, password and `DATABASE_URL` (local values only) |
+| `configmap.yaml` | Non-secret settings (`COOKIE_SECURE`) |
+| `postgres.yaml` | Postgres StatefulSet with a 1 GB volume, and the `db` Service |
+| `backend.yaml` | Backend Deployment (2 pods, health probes, non-root, read-only filesystem) and the `backend` Service |
+| `frontend.yaml` | nginx Deployment (2 pods) and the `frontend` Service |
+| `hpa.yaml` | Autoscaler: 2 to 5 backend pods based on CPU |
+| `kustomization.yaml` | Lists the files and the image tags, so one command applies everything |
+
+### 1. Get a cluster
+
+Easiest on Windows: Docker Desktop, then Settings, Kubernetes, Enable Kubernetes. minikube and kind work too.
+
+Check it's running:
+
+```powershell
+kubectl get nodes
+```
+
+### 2. Build the images
+
+```powershell
+docker build -f Dockerfile.backend -t shorty-backend:1.0 .
+docker build -f Dockerfile.frontend -t shorty-frontend:1.0 .
+```
+
+The cluster has to be able to see these images. Docker Desktop's built-in cluster normally uses the same images as Docker. For the others, copy them in:
+
+```powershell
+minikube image load shorty-backend:1.0 shorty-frontend:1.0   # minikube
+kind load docker-image shorty-backend:1.0 shorty-frontend:1.0  # kind
+```
+
+If pods show `ErrImagePull` or `ImagePullBackOff`, the cluster can't see the images and is trying to download them from Docker Hub instead. Load them as above.
+
+### 3. Deploy
+
+```powershell
+kubectl apply -k k8s/
+kubectl get pods -n shorty -w
+```
+
+Wait until all five pods (`db-0`, two `backend-...`, two `frontend-...`) show `Running` and `1/1`, then press Ctrl+C. The backend waits for Postgres on its first start, so it may take up to a minute.
+
+### 4. Open it
+
+```powershell
+kubectl port-forward -n shorty svc/frontend 8000:80
+```
+
+Leave that running and open http://localhost:8000. Port 8000 keeps the Google redirect URI the same as before.
+
+### Google sign-in on Kubernetes
+
+The backend reads the keys from an optional Secret. Create it, then restart the backend so it picks them up:
+
+```powershell
+kubectl create secret generic shorty-google -n shorty --from-literal=GOOGLE_CLIENT_ID=<your id> --from-literal=GOOGLE_CLIENT_SECRET=<your secret>
+kubectl rollout restart deployment/backend -n shorty
+```
+
+### Things worth trying
+
+These show what Kubernetes does for you, and they're good to talk through in interviews.
+
+```powershell
+kubectl delete pod -n shorty -l component=backend --wait=false   # kill the backend pods; new ones replace them
+kubectl get pods -n shorty -w                                    # watch them come back
+
+kubectl scale deployment/backend -n shorty --replicas=4          # more copies (the HPA moves it back towards its range)
+
+kubectl logs -n shorty -l component=backend -f                   # logs from all backend pods
+kubectl describe pod -n shorty <pod name>                        # events, probe failures, restarts
+
+kubectl delete pod -n shorty db-0                                # Postgres restarts; your links are still there (the volume stays)
+```
+
+A rolling update: change some code, build it as `shorty-backend:1.1`, set `newTag: "1.1"` for `shorty-backend` in `k8s/kustomization.yaml`, and run `kubectl apply -k k8s/` again. Kubernetes starts a new pod, waits for its readiness probe, then removes an old one, so the site stays up the whole time (`maxUnavailable: 0`). Undo it with `kubectl rollout undo deployment/backend -n shorty`.
+
+The autoscaler needs metrics-server. minikube has it as an addon (`minikube addons enable metrics-server`); Docker Desktop and kind don't include it. Without it, `kubectl get hpa -n shorty` shows `<unknown>` and nothing scales, but everything else works.
+
+### Remove it all
+
+```powershell
+kubectl delete namespace shorty
+```
+
+This also deletes the database volume.
+
+### Why the backend retries on start-up
+
+When both backend pods start on an empty database at the same moment, both try to create the tables and one gets a "duplicate" error. Pods can also start before Postgres is ready. `init_db()` in `app/main.py` waits 2 seconds and tries again (up to 15 times) in both cases, so pods come up cleanly without crash-looping.
+
+## CI/CD pipeline
+
+`.github/workflows/ci-cd.yml` runs on GitHub Actions for every pull request and every push to `main`:
+
+```
+            ┌──> compose     (build images, docker compose up, smoke test via nginx) ─┐
+test ───────┤                                                                          ├──> publish (main only) ──> Render deploys
+(SQLite +   └──> kubernetes  (kind cluster, kubectl apply -k k8s/, smoke test)      ──┘    images to ghcr.io
+ Postgres)
+```
+
+| Job | What it checks |
+|---|---|
+| Tests (sqlite), Tests (postgres) | All unit tests, once on SQLite and once on a real Postgres 16 |
+| Docker Compose smoke test | Both Dockerfiles build, the stack starts and goes healthy, and `scripts/smoke_test.sh` passes through nginx |
+| Kubernetes (kind) smoke test | The `k8s/` manifests deploy on a real (throwaway) cluster, every pod becomes ready, and the smoke test passes through the frontend Service |
+| Publish images to GHCR | Main only. Pushes `ghcr.io/<you>/shorty-backend` and `shorty-frontend`, tagged `sha-<commit>` and `latest` |
+
+If any job fails, the jobs after it don't run. On failure, the compose and Kubernetes jobs print container logs, pod descriptions and events, so you can see why without re-running anything.
+
+### The deploy step
+
+`render.yaml` has `autoDeployTrigger: checksPass`. Render watches the checks on each `main` commit and deploys only when all of them pass. A red pipeline means production stays on the last good version.
+
+If you created the Render service before this line was added, either sync the Blueprint again or open the service's Settings and set Auto-Deploy to "After CI Checks Pass".
+
+### The smoke test
+
+`scripts/smoke_test.sh` uses the app the way a person would: it loads the pages, signs up, shortens a link, follows it, checks the click was counted, opens the profile, checks the 404 page, then deletes the link and logs out. Run it yourself against anything that's running (in Git Bash on Windows):
+
+```bash
+bash scripts/smoke_test.sh http://localhost:8000
+```
+
+### Set it up on GitHub
+
+1. Push the project to GitHub, on a branch called `main`. The pipeline starts by itself; watch it under the Actions tab.
+2. Replace `<your-username>` in the badge at the top of this README.
+3. Protect `main` so broken code can't be merged: Settings, then Branches, add a rule for `main`, turn on "Require status checks to pass", and pick the four checks (the two Tests jobs, the Docker Compose smoke test and the Kubernetes smoke test). After that, changes go in through pull requests.
+4. Published images show up under Packages on your GitHub profile. They're private by default. To pull them from a real cluster, make them public or give the cluster an image pull secret, then point the cluster at them:
+   ```bash
+   cd k8s && kustomize edit set image shorty-backend=ghcr.io/<you>/shorty-backend:sha-<commit>
+   ```
+
+`.github/dependabot.yml` opens a pull request each week when GitHub Actions, Python packages or base images have updates, and each of those PRs goes through the same pipeline.
+
+`.gitattributes` keeps Linux line endings on shell scripts and config files, so the pipeline works even when you commit from Windows.
 
 ## Run the tests
 
@@ -200,6 +381,10 @@ app/
   codes.py      code generation and custom code rules
   schemas.py    request and response shapes
   static/       pages (index, signin, signup, profile), their scripts, style.css, font
+Dockerfile.backend, Dockerfile.frontend, nginx.conf, docker-compose.yml
+k8s/            Kubernetes manifests (apply with kubectl apply -k k8s/)
+.github/        CI/CD workflow and Dependabot config
+scripts/        smoke_test.sh
 tests/
   test_api.py     shortening and redirects
   test_auth.py    accounts, sessions, link ownership

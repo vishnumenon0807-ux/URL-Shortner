@@ -1,0 +1,212 @@
+# CI/CD for Shorty.
+#
+# On every pull request and every push to main:
+#   1. test          unit tests, on SQLite and on Postgres
+#   2. compose       build the Docker images, start the full stack with
+#                    Docker Compose, run scripts/smoke_test.sh through nginx
+#   3. kubernetes    create a throwaway kind cluster, deploy k8s/, run the
+#                    same smoke test
+#
+# Only on pushes to main, after all of the above pass:
+#   4. publish       push both images to GitHub Container Registry (ghcr.io),
+#                    tagged with the commit SHA and "latest"
+#
+# Deploy: render.yaml sets autoDeployTrigger: checksPass, so Render deploys
+# main by itself once every check in this workflow is green. A red check
+# means no deploy.
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:  # "Run workflow" button in the Actions tab
+
+# A newer push to the same branch cancels the older, still-running pipeline.
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege by default; jobs that need more ask for it.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres]
+    services:
+      # Started for both legs (it's cheap); only the postgres leg uses it.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: shorty
+          POSTGRES_PASSWORD: shorty
+          POSTGRES_DB: shorty_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U shorty -d shorty_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests
+        env:
+          TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql://shorty:shorty@localhost:5432/shorty_test' || '' }}
+        run: pytest -q
+
+  compose:
+    name: Docker Compose smoke test
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build and start the stack
+        # --wait returns once every container reports healthy.
+        run: docker compose up --build --detach --wait --wait-timeout 180
+
+      - name: Smoke test through nginx
+        run: bash scripts/smoke_test.sh http://localhost:8000
+
+      - name: Show container status and logs
+        if: failure()
+        run: |
+          docker compose ps
+          docker compose logs --no-color
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down --volumes
+
+  kubernetes:
+    name: Kubernetes (kind) smoke test
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Create a kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: shorty
+
+      - name: Build the images
+        # Same tags as k8s/kustomization.yaml, so the manifests work unchanged.
+        run: |
+          docker build -f Dockerfile.backend -t shorty-backend:1.0 .
+          docker build -f Dockerfile.frontend -t shorty-frontend:1.0 .
+
+      - name: Load the images into the cluster
+        run: kind load docker-image shorty-backend:1.0 shorty-frontend:1.0 --name shorty
+
+      - name: Deploy
+        run: kubectl apply -k k8s/
+
+      - name: Wait for every pod to be ready
+        run: |
+          kubectl -n shorty rollout status statefulset/db --timeout=180s
+          kubectl -n shorty rollout status deployment/backend --timeout=180s
+          kubectl -n shorty rollout status deployment/frontend --timeout=180s
+          kubectl -n shorty get pods -o wide
+
+      - name: Smoke test through the frontend Service
+        run: |
+          kubectl -n shorty port-forward svc/frontend 8000:80 > /tmp/port-forward.log 2>&1 &
+          sleep 3
+          bash scripts/smoke_test.sh http://localhost:8000
+
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl -n shorty get all
+          kubectl -n shorty describe pods
+          kubectl -n shorty logs -l app=shorty --all-containers --tail=100 --prefix
+          cat /tmp/port-forward.log || true
+
+  publish:
+    name: Publish images to GHCR
+    needs: [compose, kubernetes]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write  # push to ghcr.io/<you>/...
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Work out image names
+        # Registry names must be lower case; GitHub usernames may not be.
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "BACKEND_IMAGE=ghcr.io/$owner/shorty-backend" >> "$GITHUB_ENV"
+          echo "FRONTEND_IMAGE=ghcr.io/$owner/shorty-frontend" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Log in to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build and push backend
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.backend
+          push: true
+          tags: |
+            ${{ env.BACKEND_IMAGE }}:sha-${{ env.SHORT_SHA }}
+            ${{ env.BACKEND_IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # Reuse unchanged layers from earlier runs (e.g. the pip install layer).
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      - name: Build and push frontend
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.frontend
+          push: true
+          tags: |
+            ${{ env.FRONTEND_IMAGE }}:sha-${{ env.SHORT_SHA }}
+            ${{ env.FRONTEND_IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
+
+      - name: Summary
+        run: |
+          {
+            echo "### Published images"
+            echo ""
+            echo "- \`$BACKEND_IMAGE:sha-$SHORT_SHA\`"
+            echo "- \`$FRONTEND_IMAGE:sha-$SHORT_SHA\`"
+            echo ""
+            echo "Render deploys this commit now that every check has passed."
+          } >> "$GITHUB_STEP_SUMMARY"

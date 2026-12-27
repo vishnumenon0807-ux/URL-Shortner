@@ -1,0 +1,66 @@
+# nginx frontend: serves the pages and passes API calls and short links to
+# the backend Service.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: shorty
+  labels:
+    app: shorty
+    component: frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: shorty
+      component: frontend
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: shorty
+        component: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: shorty-frontend:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet: { path: /nginx-health, port: http }
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /nginx-health, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 64Mi }
+---
+# The way in. ClusterIP + `kubectl port-forward` works the same on Docker
+# Desktop, minikube and kind (see README). Change to `type: LoadBalancer`
+# on Docker Desktop to reach it at http://localhost without port-forward.
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: shorty
+  labels:
+    app: shorty
+    component: frontend
+spec:
+  type: ClusterIP
+  selector:
+    app: shorty
+    component: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

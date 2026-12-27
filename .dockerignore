@@ -1,0 +1,17 @@
+# Keep these out of the images (and out of the build context Docker uploads).
+.git
+.gitignore
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+*.db
+.env
+tests
+README.md
+render.yaml
+docker-compose.yml
+Dockerfile.*
+.dockerignore
+k8s

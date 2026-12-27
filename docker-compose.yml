@@ -1,0 +1,54 @@
+# Run the whole app: docker compose up --build
+# Then open http://localhost:8000
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: shorty
+      POSTGRES_PASSWORD: shorty
+      POSTGRES_DB: shorty
+    volumes:
+      # Keeps your data when containers are stopped or rebuilt.
+      # `docker compose down -v` deletes it.
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shorty -d shorty"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    environment:
+      DATABASE_URL: postgresql://shorty:shorty@db:5432/shorty
+      COOKIE_SECURE: "0"  # plain http on localhost; set to 1 behind https
+    env_file:
+      # Optional: put GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env to
+      # turn on Google sign-in. Values above win over the file.
+      - path: .env
+        required: false
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    # No ports here: only nginx can reach the backend, through the internal network.
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    ports:
+      # Port 8000 on your machine, so the Google redirect URI
+      # http://localhost:8000/api/auth/google/callback keeps working.
+      - "8000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:

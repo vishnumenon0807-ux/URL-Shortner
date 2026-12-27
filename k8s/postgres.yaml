@@ -1,0 +1,85 @@
+# Postgres as a StatefulSet: one pod with a stable name (db-0) and its own
+# PersistentVolumeClaim, so the data survives pod restarts and redeploys.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: shorty
+  labels:
+    app: shorty
+    component: db
+spec:
+  serviceName: db
+  replicas: 1
+  selector:
+    matchLabels:
+      app: shorty
+      component: db
+  template:
+    metadata:
+      labels:
+        app: shorty
+        component: db
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef: { name: shorty-db, key: POSTGRES_USER }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: shorty-db, key: POSTGRES_PASSWORD }
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef: { name: shorty-db, key: POSTGRES_DB }
+            # Use a subfolder: a fresh volume can contain a lost+found folder,
+            # and Postgres refuses to start in a folder that isn't empty.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+# Gives the database the stable address "db" inside the namespace.
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: shorty
+  labels:
+    app: shorty
+    component: db
+spec:
+  selector:
+    app: shorty
+    component: db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

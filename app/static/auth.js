@@ -12,6 +12,12 @@ function nextPage() {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : "/profile";
 }
 
+// Already signed in? Skip this page. (The backend does this too, but in the
+// Docker setup nginx serves this page directly, so check here as well.)
+window.shortyUser.then((user) => {
+  if (user) location.replace(nextPage());
+});
+
 // Messages for when Google sends you back here after something went wrong.
 const GOOGLE_ERRORS = {
   google_cancelled: "Google sign-in was cancelled. You can try again or use your email.",

@@ -1,0 +1,6 @@
+# Everything for Shorty lives in its own namespace, so it's easy to see
+# (kubectl get all -n shorty) and easy to remove (kubectl delete namespace shorty).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shorty

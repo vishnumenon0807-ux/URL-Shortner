@@ -1,6 +1,6 @@
 # Frontend: nginx serves the pages, CSS, JS and font, and passes everything
 # else (API calls and short links) on to the backend container.
-FROM nginx:1.27-alpine
+FROM nginx:1.31-alpine
 
 # Replace nginx's default site with ours.
 RUN rm /etc/nginx/conf.d/default.conf
